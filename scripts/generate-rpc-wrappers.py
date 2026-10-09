@@ -1517,6 +1517,11 @@ for call in calls:
 			library_source.write("\t\t++valid_fd_count;\n")
 			library_source.write("\t}\n")
 
+		# each present descriptor must name a distinct received one
+		fd_fields = ["reply_msg.reply.body." + param[0] for param in reply_parameters if is_fd(param)]
+		bad_index = [field + " >= valid_fd_count" for field in fd_fields]
+		bad_index += ["(" + a + " >= 0 && " + a + " == " + b + ")" for i, a in enumerate(fd_fields) for b in fd_fields[i + 1:]]
+
 		library_source.write(textwrap.indent(textwrap.dedent("""\
 			if (valid_fd_count > 0) {
 				dserver_rpc_hooks_cmsghdr_t* reply_cmsg = DSERVER_RPC_HOOKS_CMSG_FIRSTHDR(&replymsg);
@@ -1524,8 +1529,14 @@ for call in calls:
 					return dserver_rpc_hooks_get_bad_message_status();
 				}
 				dserver_rpc_hooks_memcpy(fds, DSERVER_RPC_HOOKS_CMSG_DATA(reply_cmsg), sizeof(int) * valid_fd_count);
+				if (%s) {
+					for (int fd_index = 0; fd_index < valid_fd_count; ++fd_index) {
+						dserver_rpc_hooks_close_fd(fds[fd_index]);
+					}
+					return dserver_rpc_hooks_get_bad_message_status();
+				}
 			}
-			"""), '\t'))
+			"""), '\t') % " || ".join(bad_index))
 
 	for param in reply_parameters:
 		param_name = param[0]
