@@ -69,6 +69,9 @@ dtape_thread_t* dtape_thread_create(dtape_task_t* task, uint64_t nsid, void* con
 	thread->name = NULL;
 	thread->waiting_suspended = false;
 	libsimple_lock_init(&thread->block_suspend_gate);
+	libsimple_lock_init(&thread->suspension_gate);
+	thread->parked_suspended = false;
+	thread->suspension_dying = false;
 	LIST_INIT(&thread->user_states);
 	dtape_mutex_init(&thread->suspension_mutex);
 	dtape_condvar_init(&thread->suspension_condvar);
@@ -470,7 +473,14 @@ void dtape_thread_wait_while_user_suspended(dtape_thread_t* thread) {
 	//         2. we can register the signalfd only when we receive a signal, since we only need to check for pending signals during sigprocess,
 	//            but this means signal processing incurs an additional delay.
 
-	while (thread->xnu_thread.suspend_count > 0) {
+	for (;;) {
+		libsimple_lock_lock(&thread->suspension_gate);
+		bool park = thread->xnu_thread.suspend_count > 0 && !thread->suspension_dying;
+		libsimple_lock_unlock(&thread->suspension_gate);
+		if (!park) {
+			break;
+		}
+
 		dtape_log_debug("sigexc: going to sleep");
 
 		dtape_mutex_lock(&thread->suspension_mutex);
@@ -478,11 +488,19 @@ void dtape_thread_wait_while_user_suspended(dtape_thread_t* thread) {
 		dtape_mutex_unlock(&thread->suspension_mutex);
 		dtape_condvar_signal(&thread->suspension_condvar, SIZE_MAX);
 
-		// FIXME: possible race condition here between notifying of waiting and actually sleeping
-
-		thread->xnu_thread.wait_result = THREAD_WAITING;
-
-		dtape_hooks->thread_suspend(thread->context, NULL, NULL, NULL);
+		// a release or the thread's death between a check and our suspension would find nothing to resume.
+		// both take the gate, which is held from the final check until we are suspended (the server unlocks it then)
+		libsimple_lock_lock(&thread->suspension_gate);
+		park = thread->xnu_thread.suspend_count > 0 && !thread->suspension_dying;
+		if (park) {
+			thread->parked_suspended = true;
+			thread->xnu_thread.wait_result = THREAD_WAITING;
+			dtape_hooks->thread_suspend(thread->context, NULL, NULL, &thread->suspension_gate);
+			libsimple_lock_lock(&thread->suspension_gate);
+			thread->parked_suspended = false;
+		}
+		bool dying = thread->suspension_dying;
+		libsimple_lock_unlock(&thread->suspension_gate);
 
 		dtape_log_debug("sigexc: woken up");
 
@@ -491,7 +509,7 @@ void dtape_thread_wait_while_user_suspended(dtape_thread_t* thread) {
 		dtape_mutex_unlock(&thread->suspension_mutex);
 		dtape_condvar_signal(&thread->suspension_condvar, SIZE_MAX);
 
-		if (thread->xnu_thread.wait_result == THREAD_INTERRUPTED) {
+		if (!park || dying) {
 			break;
 		}
 	}
@@ -538,12 +556,17 @@ void dtape_thread_sigexc_exit(dtape_thread_t* thread) {
 };
 
 void dtape_thread_dying(dtape_thread_t* thread) {
+	// a thread that has not parked yet sees this and doesn't (see dtape_thread_wait_while_user_suspended());
+	// one that has is resumed by the caller
+	libsimple_lock_lock(&thread->suspension_gate);
+	thread->suspension_dying = true;
 	thread_lock(&thread->xnu_thread);
 	thread->xnu_thread.state &= ~(TH_UNINT | TH_WAIT);
 	thread->xnu_thread.state |= TH_TERMINATE;
 	thread->xnu_thread.wait_result = THREAD_INTERRUPTED;
 	clear_wait_internal(&thread->xnu_thread, THREAD_INTERRUPTED);
 	thread_unlock(&thread->xnu_thread);
+	libsimple_lock_unlock(&thread->suspension_gate);
 };
 
 thread_t current_thread(void) {
@@ -1629,7 +1652,10 @@ void thread_hold(thread_t xthread) {
 	dtape_log_debug("sigexc: thread_hold(%p)\n", xthread);
 	// CHECKME: the LKM was always sending the signal whenever thread_hold got called;
 	//          we mimic XNU here instead. check whether this actually works as expected.
-	if (xthread->suspend_count++ == 0) {
+	libsimple_lock_lock(&thread->suspension_gate);
+	bool first = xthread->suspend_count++ == 0;
+	libsimple_lock_unlock(&thread->suspension_gate);
+	if (first) {
 		// This signal leads to sigexc.c which will end up calling darlingserver;
 		// darlingserver will hold the caller so long as the suspend_count > 0.
 		dtape_hooks->thread_send_signal(thread->context, LINUX_SIGRTMIN);
@@ -1639,8 +1665,13 @@ void thread_hold(thread_t xthread) {
 void thread_release(thread_t xthread) {
 	dtape_thread_t* thread = dtape_thread_for_xnu_thread(xthread);
 	dtape_log_debug("sigexc: thread_release(%p)\n", xthread);
-	xthread->suspend_count--;
-	dtape_hooks->thread_resume(thread->context);
+	// see dtape_thread_wait_while_user_suspended(). only the park is woken: the thread may also wait for something
+	// else, e.g. the reply to its exception, if it was suspended and resumed while it handled the exception.
+	libsimple_lock_lock(&thread->suspension_gate);
+	if (--xthread->suspend_count == 0 && thread->parked_suspended) {
+		dtape_hooks->thread_resume(thread->context);
+	}
+	libsimple_lock_unlock(&thread->suspension_gate);
 };
 
 void thread_wait(thread_t xthread, boolean_t until_not_runnable) {
