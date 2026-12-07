@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <atomic>
 #include <optional>
 #include <ostream>
 #include <shared_mutex>
