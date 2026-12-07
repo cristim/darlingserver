@@ -96,6 +96,7 @@ std::shared_ptr<DarlingServer::Call> DarlingServer::Call::callFromMessage(Messag
 			try {
 				tmp = std::make_shared<Process>(requestMessage.pid(), header->pid, static_cast<Process::Architecture>(header->architecture), lifetimePipe, forkChild, forkParentNSID);
 			} catch (std::system_error e) {
+				callLog.error() << "XPCR Process construction failed for pid " << requestMessage.pid() << ": " << e.what() << callLog.endLog;
 				return tmp;
 			}
 
@@ -129,6 +130,7 @@ std::shared_ptr<DarlingServer::Call> DarlingServer::Call::callFromMessage(Messag
 			try {
 				tmp = std::make_shared<Thread>(process, header->tid, stackHint);
 			} catch (std::system_error e) {
+				callLog.error() << "XPCR Thread construction failed for tid " << header->tid << ": " << e.what() << callLog.endLog;
 				return tmp;
 			}
 

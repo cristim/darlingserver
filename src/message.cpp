@@ -17,6 +17,7 @@
  * along with Darling.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <atomic>
 #include <darlingserver/message.hpp>
 #include <darlingserver/logging.hpp>
 #include <unistd.h>
@@ -571,6 +572,16 @@ std::optional<DarlingServer::Message> DarlingServer::MessageQueue::pop() {
 	}
 };
 
+// STAGE TRACE (xpcr lane, never upstream): why does the outbox stop sending?
+static void xpcrNote(const char* what, size_t queued) {
+	static std::atomic<unsigned long> counts[3];
+	size_t idx = (what[1] == 'A') ? 0 : (what[1] == 'N') ? 1 : 2;
+	unsigned long n = ++counts[idx];
+	if (n <= 20 || n % 1000 == 0) {
+		messageLog.error() << "XPCR sendMany stopped: " << what << ", " << queued << " queued, occurrence " << n << messageLog.endLog;
+	}
+};
+
 bool DarlingServer::MessageQueue::sendMany(int socket) {
 	bool canSendMore = true;
 	std::scoped_lock lock(_lock);
@@ -609,11 +620,13 @@ bool DarlingServer::MessageQueue::sendMany(int socket) {
 
 		if (ret < 0) {
 			if (errno == EAGAIN) {
+				xpcrNote("EAGAIN", _messages.size());
 				canSendMore = false;
 				break;
 			} else if (errno == EINTR) {
 				ret = 0;
 			} else if (errno == ENOBUFS || errno == ENOMEM) {
+				xpcrNote(errno == ENOBUFS ? "ENOBUFS" : "ENOMEM", _messages.size());
 				canSendMore = false;
 				break;
 			} else if (errno == EBADF || errno == ENOTSOCK || errno == EFAULT) {
