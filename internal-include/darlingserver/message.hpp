@@ -198,6 +198,17 @@ namespace DarlingServer {
 		std::optional<Message> pop();
 
 		bool sendMany(int socket);
+
+		/**
+		 * How long the owner of the queue may sleep before it calls sendMany() again, as an epoll_wait() timeout: -1 (no
+		 * limit) while the last sendMany() sent everything or the queue is empty, otherwise a few milliseconds.
+		 *
+		 * A sendMany() that stopped with messages left (EAGAIN, ENOBUFS or ENOMEM) normally waits for an EPOLLOUT edge on
+		 * the socket. That edge may never come: ENOBUFS and ENOMEM leave the socket as writable as before, and for an
+		 * unconnected datagram socket the kernel does not wake the sender when the full queue of a receiver drains. Waiting
+		 * for it alone leaves every reply in the queue unsent for ever.
+		 */
+		int sendRetryTimeoutMs(bool lastSendMadeProgress) const;
 		bool receiveMany(int socket);
 
 		bool empty() const;

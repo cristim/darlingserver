@@ -780,7 +780,14 @@ void DarlingServer::Server::start() {
 
 		struct epoll_event events[16];
 
-		int ret = epoll_wait(_epollFD, events, 16, -1);
+		// replies that could not be sent are retried after a short time, not only when the socket reports it is writable
+		int ret = epoll_wait(_epollFD, events, 16, _outbox.sendRetryTimeoutMs(_canWrite));
+
+		if (ret == 0) {
+			// the retry time passed
+			_canWrite = true;
+			continue;
+		}
 
 		if (ret < 0) {
 			if (errno == EINTR) {

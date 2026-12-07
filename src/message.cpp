@@ -639,6 +639,11 @@ bool DarlingServer::MessageQueue::sendMany(int socket) {
 	return canSendMore;
 };
 
+int DarlingServer::MessageQueue::sendRetryTimeoutMs(bool lastSendMadeProgress) const {
+	static constexpr int retryMs = 10;
+	return (!lastSendMadeProgress && !empty()) ? retryMs : -1;
+};
+
 bool DarlingServer::MessageQueue::receiveMany(int socket) {
 	bool canReadMore = true;
 	std::unique_lock lock(_lock);
