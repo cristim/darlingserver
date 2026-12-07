@@ -161,6 +161,9 @@ namespace DarlingServer {
 	class MessageQueue {
 	private:
 		std::deque<Message> _messages;
+
+		// the last sendMany() stopped with messages left because the kernel was out of memory (ENOBUFS, ENOMEM)
+		bool _outOfMemory = false;
 		mutable std::mutex _lock;
 		std::function<void()> _messageArrivalNotificationCallback = nullptr;
 
@@ -170,7 +173,18 @@ namespace DarlingServer {
 		void push(Message&& message);
 		std::optional<Message> pop();
 
+		/**
+		 * Sends queued messages from the head until the queue is empty or the socket refuses one. Returns false when it
+		 * stopped with messages left. After EAGAIN the owner waits for the socket to become writable; after ENOBUFS or
+		 * ENOMEM it must retry on a timer (retryTimeoutMs()).
+		 */
 		bool sendMany(int socket);
+
+		/**
+		 * How soon the owner of the queue has to call sendMany() again, as an epoll_wait() timeout: a few milliseconds
+		 * when the last sendMany() stopped on ENOBUFS or ENOMEM, otherwise -1 (no limit).
+		 */
+		int retryTimeoutMs() const;
 		bool receiveMany(int socket);
 
 		bool empty() const;
