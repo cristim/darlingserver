@@ -193,6 +193,9 @@ namespace DarlingServer {
 		std::unordered_map<uintptr_t, std::shared_ptr<Kqchan>> _kqchannels;
 		std::unordered_map<uintptr_t, std::weak_ptr<Kqchan::Process>> _listeningKqchannels;
 		dtape_semaphore_t* _dtapeForkWaitSemaphore;
+		// FWTRACE counters (diagnostic only)
+		std::atomic<uint64_t> _fwtraceUps{0};
+		std::atomic<uint64_t> _fwtraceDowns{0};
 		Architecture _architecture;
 		std::weak_ptr<Process> _tracerProcess;
 		std::string _executablePath;

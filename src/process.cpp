@@ -101,6 +101,11 @@ DarlingServer::Process::Process(ID id, NSID nsid, Architecture architecture, FD 
 		}
 	}
 
+	// FWTRACE: error level so it shows with DSERVER_LOG_LEVEL=error
+	processLog.error() << "FWTRACE ctor: child nsid=" << _nspid << " id=" << _pid << " forkChild=" << forkChild
+		<< " forkParentNSID=" << forkParentNSID << " resolved parent nsid="
+		<< (parentProcess ? std::to_string(parentProcess->_nspid) : std::string("none")) << processLog.endLog;
+
 	if (parentProcess) {
 		std::shared_lock parentLock(parentProcess->_rwlock);
 
@@ -582,6 +587,8 @@ void DarlingServer::Process::notifyCheckin(Architecture architecture, bool isFor
 					// its fork-wait semaphore is gone then and there's no one left to wake up
 					std::shared_lock parentLock(parent->_rwlock);
 					if (parent->_dtapeForkWaitSemaphore) {
+						processLog.error() << "FWTRACE up: child nsid=" << _nspid << " id=" << _pid << " parent nsid=" << parent->_nspid
+							<< " up#" << (parent->_fwtraceUps.fetch_add(1) + 1) << processLog.endLog;
 						dtape_semaphore_up(parent->_dtapeForkWaitSemaphore);
 					}
 				}
@@ -683,7 +690,10 @@ void DarlingServer::Process::unregisterKqchan(std::shared_ptr<Kqchan> kqchan) {
 
 bool DarlingServer::Process::waitForChildAfterFork() {
 	// this function is always called within a microthread
-	return dtape_semaphore_down_simple(_dtapeForkWaitSemaphore);
+	bool result = dtape_semaphore_down_simple(_dtapeForkWaitSemaphore);
+	processLog.error() << "FWTRACE down: parent nsid=" << _nspid << " down#" << (_fwtraceDowns.fetch_add(1) + 1)
+		<< " result=" << result << processLog.endLog;
+	return result;
 };
 
 void DarlingServer::Process::registerListeningKqchan(std::shared_ptr<Kqchan::Process> kqchan) {

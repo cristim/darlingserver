@@ -847,6 +847,10 @@ int DarlingServer::Kqchan::Process::setup() {
 	auto maybeTargetProcess = processRegistry().lookupEntryByNSID(_nspid);
 	if (!maybeTargetProcess) {
 		kqchanProcLog.debug() << *this << ": Failed to create process kqchan for PID " << _nspid << kqchanProcLog.endLog;
+		auto caller = _process.lock();
+		kqchanProcLog.error() << "FWTRACE kqchan miss: target nspid=" << _nspid << " caller nsid="
+			<< (caller ? std::to_string(caller->nsid()) : std::string("gone")) << " in registry by ID="
+			<< processRegistry().lookupEntryByID(_nspid).has_value() << kqchanProcLog.endLog;
 		throw std::system_error(ESRCH, std::generic_category());
 	}
 
