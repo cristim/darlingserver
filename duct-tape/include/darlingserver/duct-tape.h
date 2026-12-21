@@ -70,6 +70,8 @@ void dtape_thread_set_handles(dtape_thread_t* thread, uintptr_t pthread_handle, 
  */
 dtape_thread_t* dtape_thread_for_port(uint32_t thread_port);
 void* dtape_thread_context(dtape_thread_t* thread);
+// for the state dump: reads without `suspension_mutex` or the thread lock, so the values may be torn or stale
+void dtape_thread_get_suspension_state(dtape_thread_t* thread, int* suspend_count, bool* waiting_suspended);
 int dtape_thread_load_state_from_user(dtape_thread_t* thread, uintptr_t thread_state_address, uintptr_t float_state_address);
 int dtape_thread_save_state_to_user(dtape_thread_t* thread, uintptr_t thread_state_address, uintptr_t float_state_address);
 void dtape_thread_process_signal(dtape_thread_t* thread, int bsd_signal_number, int linux_signal_number, int code, uintptr_t signal_address);

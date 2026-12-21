@@ -1543,6 +1543,13 @@ void DarlingServer::Thread::describeState(std::ostream& out) const {
 	out << " runningBailouts=" << _runningBailouts;
 	// `_running` is what `_runningCondvar` waits on; whether anyone is waiting is not recorded
 	out << " running=" << _running;
+	out << " deferralState=" << static_cast<unsigned int>(_deferralState);
+	if (_dtapeThread) {
+		int suspendCount;
+		bool waitingSuspended;
+		dtape_thread_get_suspension_state(_dtapeThread, &suspendCount, &waitingSuspended);
+		out << " xnuSuspendCount=" << suspendCount << " waitingSuspended=" << waitingSuspended;
+	}
 	out << " suspended=" << _suspended;
 	out << " terminating=" << _terminating;
 	out << " deferReplyForS2C=" << _deferReplyForS2C;

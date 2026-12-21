@@ -212,6 +212,11 @@ void* dtape_thread_context(dtape_thread_t* thread) {
 	return thread->context;
 };
 
+void dtape_thread_get_suspension_state(dtape_thread_t* thread, int* suspend_count, bool* waiting_suspended) {
+	*suspend_count = thread->xnu_thread.suspend_count;
+	*waiting_suspended = thread->waiting_suspended;
+};
+
 int dtape_thread_load_state_from_user(dtape_thread_t* thread, uintptr_t thread_state_address, uintptr_t float_state_address) {
 	dtape_task_t* task = dtape_task_for_thread(thread);
 
