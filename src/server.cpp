@@ -539,9 +539,12 @@ uint64_t DarlingServer::Server::monotonicNs() {
 };
 
 void DarlingServer::Server::requestStateDump() {
+	// signal handler context: eventfd_write can set errno and must not clobber the interrupted thread's
+	int savedErrno = errno;
 	_stateDumpRequested = true;
 	// the result is ignored: a full eventfd already means a wake-up is pending
 	(void)!eventfd_write(_stateDumpWakeFD, 1);
+	errno = savedErrno;
 };
 
 void DarlingServer::Server::_dumpState() {
@@ -619,8 +622,9 @@ void DarlingServer::Server::start() {
 		struct epoll_event events[16];
 		// a dump requested after the check at the top of this loop must not wait for an unrelated event: the
 		// wake-up eventfd is only armed while `_canWrite`, and there is no retry timer here, so an unwritable
-		// outbox would otherwise leave `epoll_wait` blocked indefinitely with the request pending
-		int ret = epoll_wait(_epollFD, events, 16, _stateDumpRequested.load() ? 0 : -1);
+		// outbox would otherwise leave `epoll_wait` blocked with the request pending: poll at 100 ms while
+		// unwritable so a request that lands on a worker thread mid-wait is still picked up
+		int ret = epoll_wait(_epollFD, events, 16, _stateDumpRequested.load() ? 0 : (_canWrite ? -1 : 100));
 
 		if (ret < 0) {
 			if (errno == EINTR) {
