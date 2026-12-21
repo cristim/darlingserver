@@ -1543,7 +1543,11 @@ void DarlingServer::Thread::describeState(std::ostream& out) const {
 	out << " runningBailouts=" << _runningBailouts;
 	// `_running` is what `_runningCondvar` waits on; whether anyone is waiting is not recorded
 	out << " running=" << _running;
-	out << " deferralState=" << static_cast<unsigned int>(_deferralState);
+	switch (_deferralState) {
+		case DeferralState::NotDeferred: out << " deferralState=NotDeferred"; break;
+		case DeferralState::DeferredNotPending: out << " deferralState=DeferredNotPending"; break;
+		case DeferralState::DeferredPending: out << " deferralState=DeferredPending"; break;
+	}
 	if (_dtapeThread) {
 		int suspendCount;
 		bool waitingSuspended;
@@ -1636,8 +1640,14 @@ void DarlingServer::Thread::_scheduleRelease() {
 			dtape_semaphore_destroy(self->_s2cInterruptExitSemaphore);
 			self->_s2cInterruptExitSemaphore = nullptr;
 		}
-		dtape_thread_release(self->_dtapeThread);
-		self->_dtapeThread = nullptr;
+		// cleared under `_rwlock` so the state dump never reads a freed duct-taped thread
+		dtape_thread_t* dtapeThread;
+		{
+			std::unique_lock lock(self->_rwlock);
+			dtapeThread = self->_dtapeThread;
+			self->_dtapeThread = nullptr;
+		}
+		dtape_thread_release(dtapeThread);
 	});
 };
 

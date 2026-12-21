@@ -321,7 +321,11 @@ void DarlingServer::Process::notifyCheckin(Architecture architecture) {
 		// now replace the main thread's duct-taped thread with a new one
 		auto oldThread = mainThread->_dtapeThread;
 		auto newThread = dtape_thread_create(_dtapeTask, mainThread->_nstid, mainThread.get());
-		mainThread->_dtapeThread = newThread;
+		{
+			// under the thread's lock so the state dump never reads the old thread after it is released
+			std::unique_lock threadLock(mainThread->_rwlock);
+			mainThread->_dtapeThread = newThread;
+		}
 
 		// destroy the main thread's old S2C semaphores
 		dtape_semaphore_destroy(mainThread->_s2cPerformSempahore);
