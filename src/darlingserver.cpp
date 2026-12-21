@@ -1117,10 +1117,18 @@ static void copyLibexecIntoPrefix(const char* prefix, uid_t originalUID, gid_t o
 }
 
 #if DSERVER_ASAN
-static void handle_sigusr1(int signum) {
+static void handle_leak_check(int signum) {
 	__lsan_do_recoverable_leak_check();
 };
 #endif
+
+// a handler can run on any thread, so it does nothing but flag the request and wake the main loop
+static void handle_sigusr1(int signum) {
+#if DSERVER_ASAN
+	handle_leak_check(signum);
+#endif
+	DarlingServer::Server::requestStateDump();
+};
 
 int main(int argc, char** argv) {
 	const char* prefix = NULL;
@@ -1427,14 +1435,12 @@ int main(int argc, char** argv) {
 	// Ignore SIGPIPE so closed sockets/pipes return EPIPE instead of killing the server
 	signal(SIGPIPE, SIG_IGN);
 
-#if DSERVER_ASAN
-	// set up a signal handler to print leak info
-	struct sigaction leak_info_action;
-	leak_info_action.sa_handler = handle_sigusr1;
-	leak_info_action.sa_flags = SA_RESTART;
-	sigemptyset(&leak_info_action.sa_mask);
-	sigaction(SIGUSR1, &leak_info_action, NULL);
-#endif
+	// SIGUSR1 logs the state of every thread (and, in a sanitizer build, also runs the leak check)
+	struct sigaction state_dump_action;
+	state_dump_action.sa_handler = handle_sigusr1;
+	state_dump_action.sa_flags = SA_RESTART;
+	sigemptyset(&state_dump_action.sa_mask);
+	sigaction(SIGUSR1, &state_dump_action, NULL);
 
 	// create the server
 	auto server = new DarlingServer::Server(prefix);

@@ -32,6 +32,7 @@
 #include <array>
 #include <darlingserver/registry.hpp>
 #include <sys/eventfd.h>
+#include <sstream>
 #include <darlingserver/duct-tape.h>
 #include <sys/timerfd.h>
 #include <sys/mman.h>
@@ -478,6 +479,8 @@ DarlingServer::Server::Server(std::string prefix):
 	if (_wakeupFD < 0) {
 		throw std::system_error(errno, std::generic_category(), "Failed to create eventfd for on-demand epoll wakeups");
 	}
+	// until this is set the handler's write fails harmlessly with EBADF
+	_stateDumpWakeFD = _wakeupFD;
 
 	_epollFD = epoll_create1(EPOLL_CLOEXEC);
 	if (_epollFD < 0) {
@@ -521,10 +524,42 @@ DarlingServer::Server::Server(std::string prefix):
 };
 
 DarlingServer::Server::~Server() {
+	// the SIGUSR1 handler writes to this descriptor from any thread; once it is closed the number can belong to anything else
+	_stateDumpWakeFD = -1;
 	close(_epollFD);
 	close(_wakeupFD);
 	close(_listenerSocket);
 	unlink(_socketPath.c_str());
+};
+
+uint64_t DarlingServer::Server::monotonicNs() {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+};
+
+void DarlingServer::Server::requestStateDump() {
+	_stateDumpRequested = true;
+	// the result is ignored: a full eventfd already means a wake-up is pending
+	(void)!eventfd_write(_stateDumpWakeFD, 1);
+};
+
+void DarlingServer::Server::_dumpState() {
+	try {
+		// one string, one log call: log messages are written without a lock and would interleave with other threads' lines
+		std::ostringstream out;
+		const auto threads = threadRegistry().copyEntries();
+		out << "state dump: server pid=" << getpid() << " prefix=" << _prefix
+			<< " uptimeMs=" << (monotonicNs() - _startNs) / 1000000
+			<< " processes=" << processRegistry().size() << " threads=" << threads.size() << "\n";
+		for (const auto& thread: threads) {
+			thread->describeState(out);
+			out << "\n";
+		}
+		serverLog.error() << out.str() << serverLog.endLog;
+	} catch (const std::exception& e) {
+		serverLog.error() << "state dump failed: " << e.what() << serverLog.endLog;
+	}
 };
 
 void DarlingServer::Server::start() {
@@ -538,7 +573,14 @@ void DarlingServer::Server::start() {
 	// perform dtape initialization that requires a microthread context
 	Thread::kernelSync(dtape_init_in_thread);
 
+	_startNs = monotonicNs();
+
 	while (true) {
+		// first, before any path that `continue`s (the EINTR path below skips everything after `epoll_wait`)
+		if (_stateDumpRequested.exchange(false)) {
+			_dumpState();
+		}
+
 		if (_canRead) {
 			_canRead = _inbox.receiveMany(_listenerSocket);
 
@@ -575,7 +617,10 @@ void DarlingServer::Server::start() {
 		}
 
 		struct epoll_event events[16];
-		int ret = epoll_wait(_epollFD, events, 16, -1);
+		// a dump requested after the check at the top of this loop must not wait for an unrelated event: the
+		// wake-up eventfd is only armed while `_canWrite`, and there is no retry timer here, so an unwritable
+		// outbox would otherwise leave `epoll_wait` blocked indefinitely with the request pending
+		int ret = epoll_wait(_epollFD, events, 16, _stateDumpRequested.load() ? 0 : -1);
 
 		if (ret < 0) {
 			if (errno == EINTR) {

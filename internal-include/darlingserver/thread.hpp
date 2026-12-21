@@ -27,6 +27,7 @@
 #include <condition_variable>
 #include <stack>
 #include <queue>
+#include <ostream>
 
 #include <darlingserver/message.hpp>
 #include <darlingserver/duct-tape.h>
@@ -87,6 +88,8 @@ namespace DarlingServer {
 		bool _running = false;
 		bool _terminating = false;
 		std::shared_ptr<Call> _activeCall = nullptr;
+		// CLOCK_MONOTONIC time at which `_activeCall` became active, for the state dump; guarded by `_rwlock`
+		uint64_t _activeCallSinceNs = 0;
 		std::shared_ptr<Thread> _impersonating = nullptr;
 		bool _processingSignal = false;
 		bool _pendingCallOverride = false;
@@ -111,6 +114,8 @@ namespace DarlingServer {
 			std::shared_ptr<Call> interruptedCall = nullptr;
 			StackPool::Stack savedStack;
 			int signal = 0;
+			// `_activeCallSinceNs` of the call that was interrupted; the handler's own calls overwrite the thread's stamp
+			uint64_t interruptedCallSinceNs = 0;
 		};
 		std::stack<InterruptContext> _interrupts;
 		std::queue<std::shared_ptr<Call>> _pendingInterrupts;
@@ -265,6 +270,12 @@ namespace DarlingServer {
 		 */
 		void notifyDead();
 		bool isDead() const;
+
+		/**
+		 * Writes what this thread has outstanding, for the runtime state dump. Never blocks: if `_rwlock` is held it
+		 * writes only the identity fields.
+		 */
+		void describeState(std::ostream& out) const;
 
 		/**
 		 * @note Only to be used by direct XNU traps! (e.g. Mach IPC, psynch, etc.)

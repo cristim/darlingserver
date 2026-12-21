@@ -42,6 +42,9 @@ namespace DarlingServer {
 		struct sockaddr_un& raw();
 		const struct sockaddr_un& raw() const;
 
+		// an all-zero `sun_path`: sending to it fails, so the send path drops the address (see `MessageQueue::sendMany`)
+		bool isEmpty() const;
+
 		size_t rawSize() const;
 		void setRawSize(size_t newRawSize);
 	};

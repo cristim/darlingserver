@@ -49,6 +49,15 @@ const struct sockaddr_un& DarlingServer::Address::raw() const {
 	return _address;
 };
 
+bool DarlingServer::Address::isEmpty() const {
+	for (size_t i = 0; i < sizeof(_address.sun_path); ++i) {
+		if (_address.sun_path[i] != '\0') {
+			return false;
+		}
+	}
+	return true;
+};
+
 size_t DarlingServer::Address::rawSize() const {
 	return _size;
 };
@@ -515,15 +524,7 @@ bool DarlingServer::MessageQueue::sendMany(int socket) {
 			mmsgs[i].msg_len = 0;
 
 			// some systems report EINVAL when sending to an address filled with null bytes.
-			auto address = reinterpret_cast<sockaddr_un*>(mmsgs[i].msg_hdr.msg_name);
-			bool isAddressEmpty = true;
-			for (size_t j = 0; j < sizeof(address->sun_path); ++j) {
-				if (address->sun_path[j] != '\0') {
-					isAddressEmpty = false;
-					break;
-				}
-			}
-			if (isAddressEmpty) {
+			if (_messages[i].address().isEmpty()) {
 				mmsgs[i].msg_hdr.msg_name = nullptr;
 				mmsgs[i].msg_hdr.msg_namelen = 0;
 			}

@@ -23,6 +23,7 @@
 #include <string>
 #include <sys/epoll.h>
 #include <thread>
+#include <atomic>
 
 #include <darlingserver/message.hpp>
 #include <darlingserver/workers.hpp>
@@ -54,6 +55,13 @@ namespace DarlingServer {
 		std::vector<std::shared_ptr<Monitor>> _monitorsWaitingToDie;
 		std::mutex _monitorsLock;
 
+		uint64_t _startNs = 0;
+		// set by the SIGUSR1 handler (see `requestStateDump`), acted on by the main loop; the handler writes the eventfd
+		// from any thread, so its descriptor is kept where the handler can read it without a lock
+		static inline std::atomic<bool> _stateDumpRequested{false};
+		static inline std::atomic<int> _stateDumpWakeFD{-1};
+		void _dumpState();
+
 		void _worker(std::shared_ptr<Thread> thread);
 
 		friend struct ::DTapeHooks;
@@ -81,6 +89,13 @@ namespace DarlingServer {
 		void removeMonitor(std::shared_ptr<Monitor> monitor);
 
 		void sendMessage(Message&& message);
+
+		/**
+		 * Asks the main loop to log the state of every thread. Async-signal-safe: it stores an atomic and writes an eventfd.
+		 */
+		static void requestStateDump();
+
+		static uint64_t monotonicNs();
 	};
 };
 

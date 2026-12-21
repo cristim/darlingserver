@@ -344,6 +344,7 @@ std::shared_ptr<DarlingServer::Call> DarlingServer::Thread::activeCall() const {
 void DarlingServer::Thread::makePendingCallActive() {
 	std::unique_lock lock(_rwlock);
 	_activeCall = _pendingCall;
+	_activeCallSinceNs = Server::monotonicNs();
 	_pendingCall = nullptr;
 };
 
@@ -522,6 +523,7 @@ void DarlingServer::Thread::doWork() {
 			_interruptedContinuation = _continuationCallback;
 			_continuationCallback = nullptr;
 			_interrupts.top().interruptedCall = _activeCall;
+			_interrupts.top().interruptedCallSinceNs = _activeCallSinceNs;
 			_activeCall = nullptr;
 		}
 
@@ -1501,6 +1503,58 @@ void DarlingServer::Thread::jumpToResume(void* stack, size_t stackSize) {
 #endif
 	setcontext(&_resumeContext);
 	__builtin_unreachable();
+};
+
+void DarlingServer::Thread::describeState(std::ostream& out) const {
+	// identity fields never change after construction, so they need no lock
+	out << "thread tid=" << _tid << " nsid=" << _nstid;
+	if (auto process = _process) {
+		out << " pid=" << process->id();
+	}
+
+	// the thread whose lock is held by a stuck microthread is the one this must show, so never wait for it
+	std::shared_lock lock(_rwlock, std::try_to_lock);
+	if (!lock.owns_lock()) {
+		out << ": state unavailable (lock held)";
+		return;
+	}
+
+	// members are read directly: `activeCall()` and `pendingCall()` take `_rwlock` again
+	auto describeCall = [&](const char* name, const std::shared_ptr<Call>& call) {
+		if (call) {
+			out << " " << name << "=" << Call::callNumberToString(call->number()) << "(" << static_cast<unsigned int>(call->number()) << ")";
+		} else {
+			out << " " << name << "=none";
+		}
+	};
+
+	out << ": dead=" << _dead;
+	describeCall("activeCall", _activeCall);
+	if (_activeCall) {
+		out << " activeCallAgeMs=" << (Server::monotonicNs() - _activeCallSinceNs) / 1000000;
+	}
+	describeCall("pendingCall", _pendingCall);
+	// `_running` is what `_runningCondvar` waits on; whether anyone is waiting is not recorded
+	out << " running=" << _running;
+	out << " suspended=" << _suspended;
+	out << " terminating=" << _terminating;
+	out << " deferReplyForS2C=" << _deferReplyForS2C;
+	out << " deferredReply=" << _deferredReply.has_value();
+	out << " s2cReply=" << _s2cReply.has_value();
+	out << " interruptedForSignal=" << _interruptedForSignal;
+	out << " interrupts=" << _interrupts.size();
+	if (!_interrupts.empty()) {
+		const auto& top = _interrupts.top();
+		out << " topSignal=" << top.signal;
+		describeCall("interruptedCall", top.interruptedCall);
+		if (top.interruptedCall) {
+			out << " interruptedCallAgeMs=" << (Server::monotonicNs() - top.interruptedCallSinceNs) / 1000000;
+		}
+		out << " topSavedReply=" << top.savedReply.has_value();
+	}
+	out << " pendingInterrupts=" << _pendingInterrupts.size();
+	out << " pendingSavedReply=" << _pendingSavedReply.has_value();
+	out << " addressEmpty=" << _address.isEmpty();
 };
 
 void DarlingServer::Thread::notifyDead() {
