@@ -177,6 +177,8 @@ namespace DarlingServer {
 		bool receiveMany(int socket);
 
 		bool empty() const;
+		// for the state dump: never waits, so a wedged holder of `_lock` cannot block it
+		std::optional<size_t> sizeIfUnlocked() const;
 	};
 };
 

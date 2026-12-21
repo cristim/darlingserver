@@ -554,7 +554,14 @@ void DarlingServer::Server::_dumpState() {
 		const auto threads = threadRegistry().copyEntries();
 		out << "state dump: server pid=" << getpid() << " prefix=" << _prefix
 			<< " uptimeMs=" << (monotonicNs() - _startNs) / 1000000
-			<< " processes=" << processRegistry().size() << " threads=" << threads.size() << "\n";
+			<< " processes=" << processRegistry().size() << " threads=" << threads.size()
+			<< " canRead=" << _canRead << " canWrite=" << _canWrite << " outboxDepth=";
+		if (auto depth = _outbox.sizeIfUnlocked()) {
+			out << *depth;
+		} else {
+			out << "unavailable(lock held)";
+		}
+		out << "\n";
 		for (const auto& thread: threads) {
 			thread->describeState(out);
 			out << "\n";

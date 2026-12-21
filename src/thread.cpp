@@ -334,6 +334,7 @@ void DarlingServer::Thread::setPendingCall(std::shared_ptr<Call> newPendingCall)
 		}
 	}
 	_pendingCall = newPendingCall;
+	_pendingCallSinceNs = Server::monotonicNs();
 };
 
 std::shared_ptr<DarlingServer::Call> DarlingServer::Thread::activeCall() const {
@@ -466,6 +467,7 @@ void DarlingServer::Thread::doWork() {
 	if (_running) {
 		// this is probably an error
 		microthreadLog.warning() << _tid << "(" << _nstid << "): attempt to re-run already running microthread on another thread" << microthreadLog.endLog;
+		++_runningBailouts;
 		_rwlock.unlock();
 		return;
 	}
@@ -627,6 +629,7 @@ doneWorking:
 			}
 
 			_pendingCall = _pendingInterrupts.front();
+			_pendingCallSinceNs = Server::monotonicNs();
 			_pendingInterrupts.pop();
 
 			Server::sharedInstance().scheduleThread(shared_from_this());
@@ -1534,6 +1537,10 @@ void DarlingServer::Thread::describeState(std::ostream& out) const {
 		out << " activeCallAgeMs=" << (Server::monotonicNs() - _activeCallSinceNs) / 1000000;
 	}
 	describeCall("pendingCall", _pendingCall);
+	if (_pendingCall) {
+		out << " pendingCallAgeMs=" << (Server::monotonicNs() - _pendingCallSinceNs) / 1000000;
+	}
+	out << " runningBailouts=" << _runningBailouts;
 	// `_running` is what `_runningCondvar` waits on; whether anyone is waiting is not recorded
 	out << " running=" << _running;
 	out << " suspended=" << _suspended;

@@ -626,6 +626,14 @@ void DarlingServer::MessageQueue::setMessageArrivalNotificationCallback(std::fun
 	_messageArrivalNotificationCallback = messageArrivalNotificationCallback;
 };
 
+std::optional<size_t> DarlingServer::MessageQueue::sizeIfUnlocked() const {
+	std::unique_lock lock(_lock, std::try_to_lock);
+	if (!lock.owns_lock()) {
+		return std::nullopt;
+	}
+	return _messages.size();
+};
+
 bool DarlingServer::MessageQueue::empty() const {
 	std::unique_lock lock(_lock);
 	return _messages.empty();

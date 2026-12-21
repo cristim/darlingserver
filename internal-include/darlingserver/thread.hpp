@@ -78,6 +78,10 @@ namespace DarlingServer {
 		EternalID _eid;
 		std::shared_ptr<Process> _process;
 		std::shared_ptr<Call> _pendingCall;
+		// CLOCK_MONOTONIC time at which `_pendingCall` was set, and how often `doWork` bailed out because `_running` was
+		// already set, for the state dump; guarded by `_rwlock`
+		uint64_t _pendingCallSinceNs = 0;
+		uint64_t _runningBailouts = 0;
 		Address _address;
 		mutable std::shared_mutex _rwlock;
 		StackPool::Stack _stack;
