@@ -75,11 +75,12 @@ void dtape_thread_get_suspension_state(dtape_thread_t* thread, int* suspend_coun
 
 typedef struct dtape_thread_wait_state {
 	bool waiting; // TH_WAIT
-	uint64_t wait_event; // 0 is a message receive
+	uint64_t wait_event; // NO_EVENT64 (0) for a message receive, and also shown by a thread that is not waiting
 	int wait_result;
 	uintptr_t waitq;
 	bool receive_on_port_set;
-	int receive_msgcount; // -1 unless the thread is receiving on a single port
+	bool receive_on_turnstile; // a special reply port's wait, which is on its receive turnstile
+	int receive_msgcount; // -1 unless the thread is receiving on a single port's own queue
 } dtape_thread_wait_state_t;
 
 // for the state dump, like the above. `receive_parked` asks for the receive queue too: the caller must guarantee that the

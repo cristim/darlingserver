@@ -9,6 +9,7 @@
 #include <kern/thread.h>
 #include <kern/ipc_tt.h>
 #include <kern/waitq.h>
+#include <kern/turnstile.h>
 #include <ipc/ipc_port.h>
 #include <ipc/ipc_mqueue.h>
 #include <kern/policy_internal.h>
@@ -228,19 +229,26 @@ void dtape_thread_get_wait_state(dtape_thread_t* thread, bool receive_parked, dt
 	state->wait_result = thread->xnu_thread.wait_result;
 	state->waitq = (uintptr_t)wq;
 	state->receive_on_port_set = false;
+	state->receive_on_turnstile = false;
 	state->receive_msgcount = -1;
+
+	if (!receive_parked || !state->waiting || state->wait_event != IPC_MQUEUE_RECEIVE || wq == NULL) {
+		return;
+	}
 
 	// `ith_object` may be stale, so it is only compared here, never dereferenced. a match means the thread is waiting
 	// on the message queue of the object it holds a reference on. ports and port sets have their queue at the same offset.
-	if (receive_parked && state->waiting && state->wait_event == IPC_MQUEUE_RECEIVE && wq != NULL &&
-		(uintptr_t)wq == (uintptr_t)thread->xnu_thread.ith_object + offsetof(struct ipc_port, ip_messages.imq_wait_queue))
-	{
+	if ((uintptr_t)wq == (uintptr_t)thread->xnu_thread.ith_object + offsetof(struct ipc_port, ip_messages.imq_wait_queue)) {
 		struct ipc_mqueue* mqueue = __container_of(wq, struct ipc_mqueue, imq_wait_queue);
 		if (waitq_is_set(wq)) {
 			state->receive_on_port_set = true;
 		} else {
 			state->receive_msgcount = mqueue->imq_msgcount;
 		}
+	} else if (waitq_is_turnstile_queue(wq)) {
+		// `wq` is the queue the parked thread is on, so its turnstile is alive
+		struct turnstile* turnstile = __container_of(wq, struct turnstile, ts_waitq);
+		state->receive_on_turnstile = turnstile->ts_proprietor == (uintptr_t)thread->xnu_thread.ith_object;
 	}
 };
 

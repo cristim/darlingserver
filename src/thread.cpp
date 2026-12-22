@@ -33,6 +33,7 @@
 #include <atomic>
 
 #include <sys/syscall.h>
+#include <sys/uio.h>
 
 #if DSERVER_ASAN
 	#include <sanitizer/asan_interface.h>
@@ -1578,12 +1579,14 @@ void DarlingServer::Thread::describeState(std::ostream& out) const {
 	out << " pendingSavedReply=" << _pendingSavedReply.has_value();
 	out << " addressEmpty=" << _address.isEmpty();
 
-	const auto call = _activeCall;
+	// a signal handler's call replaces the active one; the mach_msg it interrupted is the one of interest then
+	bool interrupted = !_activeCall && !_interrupts.empty();
+	const auto call = interrupted ? _interrupts.top().interruptedCall : _activeCall;
 	const auto machMsg = call ? call->machMsgArguments() : nullptr;
 
 	if (_dtapeThread && (machMsg || _suspended)) {
 		// while we hold `_rwlock`, a suspended microthread that is not running cannot be resumed
-		bool receiveParked = machMsg && (machMsg->option & kMachReceiveMessage) && _suspended && !_running;
+		bool receiveParked = !interrupted && machMsg && (machMsg->option & kMachReceiveMessage) && _suspended && !_running;
 		dtape_thread_wait_state_t wait;
 		dtape_thread_get_wait_state(_dtapeThread, receiveParked, &wait);
 		out << " waiting=" << wait.waiting << " waitEvent=0x" << std::hex << wait.wait_event
@@ -1592,6 +1595,10 @@ void DarlingServer::Thread::describeState(std::ostream& out) const {
 			out << " rcvQueue=portSet";
 		} else if (wait.receive_msgcount >= 0) {
 			out << " rcvQueue=port rcvMsgCount=" << wait.receive_msgcount;
+		} else if (wait.receive_on_turnstile) {
+			out << " rcvQueue=turnstile";
+		} else if (receiveParked) {
+			out << " rcvQueue=unmatched";
 		}
 	}
 
@@ -1599,20 +1606,22 @@ void DarlingServer::Thread::describeState(std::ostream& out) const {
 		return;
 	}
 
+	if (interrupted) {
+		out << " interrupted=1";
+	}
 	out << std::hex << " msgOption=0x" << static_cast<uint32_t>(machMsg->option) << " rcvName=0x" << machMsg->rcv_name << std::dec
 		<< " rcvSize=" << machMsg->rcv_size << " sendSize=" << machMsg->send_size << " timeout=" << machMsg->timeout;
 
-	// reading guest memory may take the process's lock, which is ordered before the thread's
-	const auto process = _process;
-	lock.unlock();
-
-	if (process && (machMsg->option & kMachSendMessage)) {
+	if (_process && (machMsg->option & kMachSendMessage)) {
 		// the start of mach_msg_header_t. this is what is in guest memory now, which the guest may have changed since the send
 		struct {
 			uint32_t bits, size, remotePort, localPort, voucherPort;
 			int32_t id;
 		} header;
-		if (process->readMemory(machMsg->msg, &header, sizeof(header))) {
+		// not `Process::readMemory`: it waits for the process's lock, and the dump runs on the event loop
+		struct iovec local = { &header, sizeof(header) };
+		struct iovec remote = { reinterpret_cast<void*>(machMsg->msg), sizeof(header) };
+		if (process_vm_readv(_process->id(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(sizeof(header))) {
 			out << std::hex << " sendName=0x" << header.remotePort << " replyName=0x" << header.localPort
 				<< " msghBits=0x" << header.bits << std::dec << " msghId=" << header.id;
 		} else {
