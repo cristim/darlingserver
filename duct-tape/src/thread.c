@@ -8,6 +8,9 @@
 
 #include <kern/thread.h>
 #include <kern/ipc_tt.h>
+#include <kern/waitq.h>
+#include <ipc/ipc_port.h>
+#include <ipc/ipc_mqueue.h>
 #include <kern/policy_internal.h>
 #include <mach/thread_act.h>
 #if defined(__aarch64__)
@@ -215,6 +218,30 @@ void* dtape_thread_context(dtape_thread_t* thread) {
 void dtape_thread_get_suspension_state(dtape_thread_t* thread, int* suspend_count, bool* waiting_suspended) {
 	*suspend_count = thread->xnu_thread.suspend_count;
 	*waiting_suspended = thread->waiting_suspended;
+};
+
+void dtape_thread_get_wait_state(dtape_thread_t* thread, bool receive_parked, dtape_thread_wait_state_t* state) {
+	struct waitq* wq = thread->xnu_thread.waitq;
+
+	state->waiting = (thread->xnu_thread.state & TH_WAIT) != 0;
+	state->wait_event = thread->xnu_thread.wait_event;
+	state->wait_result = thread->xnu_thread.wait_result;
+	state->waitq = (uintptr_t)wq;
+	state->receive_on_port_set = false;
+	state->receive_msgcount = -1;
+
+	// `ith_object` may be stale, so it is only compared here, never dereferenced. a match means the thread is waiting
+	// on the message queue of the object it holds a reference on. ports and port sets have their queue at the same offset.
+	if (receive_parked && state->waiting && state->wait_event == IPC_MQUEUE_RECEIVE && wq != NULL &&
+		(uintptr_t)wq == (uintptr_t)thread->xnu_thread.ith_object + offsetof(struct ipc_port, ip_messages.imq_wait_queue))
+	{
+		struct ipc_mqueue* mqueue = __container_of(wq, struct ipc_mqueue, imq_wait_queue);
+		if (waitq_is_set(wq)) {
+			state->receive_on_port_set = true;
+		} else {
+			state->receive_msgcount = mqueue->imq_msgcount;
+		}
+	}
 };
 
 int dtape_thread_load_state_from_user(dtape_thread_t* thread, uintptr_t thread_state_address, uintptr_t float_state_address) {

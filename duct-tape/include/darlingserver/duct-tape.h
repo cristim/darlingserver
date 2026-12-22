@@ -72,6 +72,19 @@ dtape_thread_t* dtape_thread_for_port(uint32_t thread_port);
 void* dtape_thread_context(dtape_thread_t* thread);
 // for the state dump: reads without `suspension_mutex` or the thread lock, so the values may be torn or stale
 void dtape_thread_get_suspension_state(dtape_thread_t* thread, int* suspend_count, bool* waiting_suspended);
+
+typedef struct dtape_thread_wait_state {
+	bool waiting; // TH_WAIT
+	uint64_t wait_event; // 0 is a message receive
+	int wait_result;
+	uintptr_t waitq;
+	bool receive_on_port_set;
+	int receive_msgcount; // -1 unless the thread is receiving on a single port
+} dtape_thread_wait_state_t;
+
+// for the state dump, like the above. `receive_parked` asks for the receive queue too: the caller must guarantee that the
+// thread's microthread is suspended in a mach_msg call and cannot resume (and drop its object reference) during the call.
+void dtape_thread_get_wait_state(dtape_thread_t* thread, bool receive_parked, dtape_thread_wait_state_t* state);
 int dtape_thread_load_state_from_user(dtape_thread_t* thread, uintptr_t thread_state_address, uintptr_t float_state_address);
 int dtape_thread_save_state_to_user(dtape_thread_t* thread, uintptr_t thread_state_address, uintptr_t float_state_address);
 void dtape_thread_process_signal(dtape_thread_t* thread, int bsd_signal_number, int linux_signal_number, int code, uintptr_t signal_address);

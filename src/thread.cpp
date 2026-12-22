@@ -1508,6 +1508,10 @@ void DarlingServer::Thread::jumpToResume(void* stack, size_t stackSize) {
 	__builtin_unreachable();
 };
 
+// MACH_SEND_MSG and MACH_RCV_MSG; the Mach headers are not usable from the C++ side
+static constexpr int32_t kMachSendMessage = 0x1;
+static constexpr int32_t kMachReceiveMessage = 0x2;
+
 void DarlingServer::Thread::describeState(std::ostream& out) const {
 	// identity fields never change after construction, so they need no lock
 	out << "thread tid=" << _tid << " nsid=" << _nstid;
@@ -1573,6 +1577,48 @@ void DarlingServer::Thread::describeState(std::ostream& out) const {
 	out << " pendingInterrupts=" << _pendingInterrupts.size();
 	out << " pendingSavedReply=" << _pendingSavedReply.has_value();
 	out << " addressEmpty=" << _address.isEmpty();
+
+	const auto call = _activeCall;
+	const auto machMsg = call ? call->machMsgArguments() : nullptr;
+
+	if (_dtapeThread && (machMsg || _suspended)) {
+		// while we hold `_rwlock`, a suspended microthread that is not running cannot be resumed
+		bool receiveParked = machMsg && (machMsg->option & kMachReceiveMessage) && _suspended && !_running;
+		dtape_thread_wait_state_t wait;
+		dtape_thread_get_wait_state(_dtapeThread, receiveParked, &wait);
+		out << " waiting=" << wait.waiting << " waitEvent=0x" << std::hex << wait.wait_event
+			<< " waitq=0x" << wait.waitq << std::dec << " waitResult=" << wait.wait_result;
+		if (wait.receive_on_port_set) {
+			out << " rcvQueue=portSet";
+		} else if (wait.receive_msgcount >= 0) {
+			out << " rcvQueue=port rcvMsgCount=" << wait.receive_msgcount;
+		}
+	}
+
+	if (!machMsg) {
+		return;
+	}
+
+	out << std::hex << " msgOption=0x" << static_cast<uint32_t>(machMsg->option) << " rcvName=0x" << machMsg->rcv_name << std::dec
+		<< " rcvSize=" << machMsg->rcv_size << " sendSize=" << machMsg->send_size << " timeout=" << machMsg->timeout;
+
+	// reading guest memory may take the process's lock, which is ordered before the thread's
+	const auto process = _process;
+	lock.unlock();
+
+	if (process && (machMsg->option & kMachSendMessage)) {
+		// the start of mach_msg_header_t. this is what is in guest memory now, which the guest may have changed since the send
+		struct {
+			uint32_t bits, size, remotePort, localPort, voucherPort;
+			int32_t id;
+		} header;
+		if (process->readMemory(machMsg->msg, &header, sizeof(header))) {
+			out << std::hex << " sendName=0x" << header.remotePort << " replyName=0x" << header.localPort
+				<< " msghBits=0x" << header.bits << std::dec << " msghId=" << header.id;
+		} else {
+			out << " sendHeader=unreadable";
+		}
+	}
 };
 
 void DarlingServer::Thread::notifyDead() {

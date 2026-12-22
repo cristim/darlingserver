@@ -261,6 +261,13 @@ bool DarlingServer::Call::isBSDTrap() const {
 	return false;
 };
 
+const dserver_call_mach_msg_overwrite_t* DarlingServer::Call::machMsgArguments() const {
+	if (number() != Number::MachMsgOverwrite) {
+		return nullptr;
+	}
+	return &static_cast<const Call::MachMsgOverwrite*>(this)->_body;
+};
+
 void DarlingServer::Call::sendReply(Message&& reply) {
 	Server::sharedInstance().sendMessage(std::move(reply));
 };

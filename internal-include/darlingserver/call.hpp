@@ -72,6 +72,9 @@ namespace DarlingServer {
 		virtual bool isXNUTrap() const;
 		virtual bool isBSDTrap() const;
 
+		// the arguments of a mach_msg_overwrite call (for the state dump); NULL for any other call
+		const dserver_call_mach_msg_overwrite_t* machMsgArguments() const;
+
 		DSERVER_CLASS_DECLS;
 	};
 
