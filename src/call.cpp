@@ -577,7 +577,7 @@ void DarlingServer::Call::SpawnExecCheckout::processCall() {
 	uint64_t generation = 0;
 	auto checkout = [&]() -> int {
 		if (_body.dataless_policy < -1 || _body.dataless_policy > 1 ||
-				(_body.dataless_policy == -1 && !_body.ports_ticket && !_body.requirement_size)) {
+				(_body.dataless_policy == -1 && !_body.ports_ticket && !_body.requirement_size && !_body.disclaim)) {
 			return -EINVAL;
 		}
 		if (_body.requirement_size &&
@@ -604,6 +604,8 @@ void DarlingServer::Call::SpawnExecCheckout::processCall() {
 		if (_body.dataless_policy != -1) {
 			options.datalessPolicy = _body.dataless_policy == 1;
 		}
+		// This only affects the caller itself, and only once its next image runs.
+		options.disclaimResponsibility = _body.disclaim;
 		SpawnPorts actions(nullptr, dtape_spawn_port_actions_destroy);
 		if (_body.ports_ticket) {
 			std::unique_lock lock(thread->_rwlock);
@@ -2860,6 +2862,10 @@ void DarlingServer::Call::CsRegisterLaunchImage::processCall() {
 	thread = _thread.lock();
 	process = thread ? thread->process() : nullptr;
 	int code = process ? *result : -ESRCH;
+	if (process && code != 0) {
+		codeSigningLog.info() << *process << ": the image is refused under its launch requirement: " <<
+			(image->error.empty() ? "its signature does not satisfy the requirement" : image->error) << codeSigningLog.endLog;
+	}
 	if (code == 0 && !process->registerCodeSigningImage(image, generation)) {
 		code = -EPERM;
 	}
